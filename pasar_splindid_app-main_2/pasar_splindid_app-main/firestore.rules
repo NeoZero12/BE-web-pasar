@@ -1,0 +1,23 @@
+rules_version = '2';
+
+service cloud.firestore {
+	match /databases/{database}/documents {
+		match /{collection}/{document} {
+			allow read: if collection in [
+				'flowers',
+				'birds',
+				'fish',
+				'pets',
+				'supplies',
+				'promos',
+				'stalls',
+				'community_posts',
+				'market_locations'
+			];
+			allow write: if false;
+		}
+		match /{document=**} {
+			allow read, write: if false;
+		}
+	}
+}
