@@ -32,16 +32,16 @@ export default function Login() {
 		try {
 			const response = await fetch(`${API_BASE_URL}/auth/login`, {
 				method: 'POST',
+				credentials: 'same-origin',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ email: normalizedEmail, password }),
+				body: JSON.stringify({ email: normalizedEmail, password, rememberMe }),
 			});
 			const result = await response.json().catch(() => ({}));
-			if (!response.ok || typeof result.token !== 'string') {
+			if (!response.ok || typeof result.user?.email !== 'string') {
 				throw new Error(result.error || 'Tidak dapat masuk. Periksa email dan kata sandi.');
 			}
 			window.localStorage.removeItem(AUTH_TOKEN_KEY);
 			window.sessionStorage.removeItem(AUTH_TOKEN_KEY);
-			(rememberMe ? window.localStorage : window.sessionStorage).setItem(AUTH_TOKEN_KEY, result.token);
 			router.replace('/Dashboard');
 		} catch (submitError) {
 			setError(submitError instanceof TypeError

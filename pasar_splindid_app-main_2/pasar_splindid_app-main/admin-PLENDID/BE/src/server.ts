@@ -6,11 +6,16 @@ import { hashPassword } from "./auth";
 import { closeDataStore, dataStore, initializeDataStore } from "./data-store";
 import { startFirebaseSyncWorker } from "./firebase-sync";
 import { errorHandler } from "./middleware/error.middleware";
+import { requestLogger } from "./middleware/request-logger.middleware";
+import { securityHeaders } from "./middleware/security-headers.middleware";
 import { apiRouter } from "./routes/index";
 
 const app = express();
 app.disable("x-powered-by");
+app.set("trust proxy", config.trustProxyHops);
 
+app.use(securityHeaders);
+app.use(requestLogger);
 app.use(cors({
 	origin(origin, callback) {
 		if (!origin || config.corsOrigins.includes(origin)) {
@@ -21,6 +26,7 @@ app.use(cors({
 	},
 	methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
 	allowedHeaders: ["Content-Type", "Authorization"],
+	credentials: true,
 }));
 app.use(express.json({ limit: "8mb" }));
 app.use("/api/media", (_request, response, next) => {
@@ -32,8 +38,12 @@ for (const directory of ["uploads", "src/uploads", "dist/uploads"]) {
 }
 app.use("/api", apiRouter);
 
+app.get("/", (_request, response) => {
+	response.json({ success: true, message: "Splendid Admin API aktif." });
+});
+
 app.use((_request, response) => {
-	response.status(404).json({ error: "Endpoint tidak ditemukan." });
+	response.status(404).json({ success: false, message: "Endpoint tidak ditemukan.", error: "Endpoint tidak ditemukan." });
 });
 
 app.use(errorHandler);

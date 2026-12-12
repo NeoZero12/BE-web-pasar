@@ -2,6 +2,7 @@ import type { RequestHandler, Response } from "express";
 import type { AdminIdentity } from "../../auth";
 import { parseRecordInput, type DataRecord } from "../../data-store";
 import type { CollectionModel } from "../../models/collection.model";
+import { parseListOptions } from "../../validation/list-query";
 
 function pathParameter(value: string | string[] | undefined): string {
 	return typeof value === "string" ? value : "";
@@ -12,7 +13,17 @@ function actorFor(response: Response): AdminIdentity {
 }
 
 export function createCollectionController(model: CollectionModel) {
-	const list: RequestHandler = async (_request, response) => {
+	const list: RequestHandler = async (request, response) => {
+		const parsed = parseListOptions(request.query);
+		if (parsed.error) {
+			response.status(400).json({ error: parsed.error });
+			return;
+		}
+		if (parsed.options) {
+			const page = await model.listPage(actorFor(response), parsed.options);
+			response.json({ data: page.data, pagination: page.pagination });
+			return;
+		}
 		response.json({ data: await model.list(actorFor(response)) });
 	};
 

@@ -17,24 +17,15 @@ export type AdminIdentity = {
 
 export type AdminAccount = AdminIdentity & { id: string; name: string };
 
-export function getSessionToken(): string | null {
-	if (typeof window === "undefined") return null;
-	return (
-		window.localStorage.getItem(AUTH_TOKEN_KEY) ??
-		window.sessionStorage.getItem(AUTH_TOKEN_KEY)
-	);
-}
-
 export async function adminRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
-	const token = getSessionToken();
 	const headers = new Headers(init.headers);
-	if (token) headers.set("Authorization", `Bearer ${token}`);
 	if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
 
 	let response: Response;
 	try {
 		response = await fetch(`${API_BASE_URL}${path}`, {
 			...init,
+			credentials: "same-origin",
 			headers,
 			cache: "no-store",
 		});

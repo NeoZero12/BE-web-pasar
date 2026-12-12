@@ -4,13 +4,6 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { AUTH_TOKEN_KEY, endSession, validateSession } from "@/src/lib/auth";
 
-function getStoredToken(): string | null {
-	return (
-		window.localStorage.getItem(AUTH_TOKEN_KEY) ??
-		window.sessionStorage.getItem(AUTH_TOKEN_KEY)
-	);
-}
-
 function clearStoredTokens(): void {
 	window.localStorage.removeItem(AUTH_TOKEN_KEY);
 	window.sessionStorage.removeItem(AUTH_TOKEN_KEY);
@@ -25,26 +18,17 @@ export default function AuthGuard({ children }: { children: ReactNode }) {
 		let active = true;
 
 		async function checkSession() {
-			const token = getStoredToken();
 			if (pathname === "/Login") {
-				if (token && (await validateSession(token))) {
+				if (await validateSession()) {
 					router.replace("/Dashboard");
-				} else if (token) {
+				} else {
 					clearStoredTokens();
 				}
 				if (active) setAuthorizedPath(pathname);
 				return;
 			}
 
-			if (!token) {
-				clearStoredTokens();
-				if (active) {
-					setAuthorizedPath(null);
-					router.replace("/Login");
-				}
-				return;
-			}
-			if (!(await validateSession(token))) {
+			if (!(await validateSession())) {
 				clearStoredTokens();
 				if (active) {
 					setAuthorizedPath(null);
@@ -70,8 +54,7 @@ export default function AuthGuard({ children }: { children: ReactNode }) {
 
 			event.preventDefault();
 			event.stopImmediatePropagation();
-			const token = getStoredToken();
-			void endSession(token);
+			void endSession();
 			clearStoredTokens();
 			setAuthorizedPath(null);
 			router.replace("/Login");

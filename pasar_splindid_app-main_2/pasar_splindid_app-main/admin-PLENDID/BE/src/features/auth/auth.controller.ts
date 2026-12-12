@@ -1,5 +1,6 @@
 import type { RequestHandler } from "express";
-import type { AdminIdentity } from "../../auth";
+import { ADMIN_SESSION_COOKIE, type AdminIdentity } from "../../auth";
+import { config } from "../../config";
 import { parseRecordInput } from "../../data-store";
 import { authModel } from "./auth.model";
 
@@ -19,7 +20,16 @@ export const authController = {
 			response.status(401).json({ error: "Email atau password salah." });
 			return;
 		}
-		response.json(authModel.createToken(admin));
+		const session = authModel.createToken(admin);
+		response.cookie(ADMIN_SESSION_COOKIE, session.token, {
+			httpOnly: true,
+			secure: process.env.NODE_ENV === "production",
+			sameSite: "lax",
+			path: "/api",
+			...(body.rememberMe === false ? {} : { maxAge: config.authTokenTtlSeconds * 1000 }),
+		});
+		// Keep the Bearer token for Postman and existing Flutter clients.
+		response.json(session);
 	}) satisfies RequestHandler,
 
 	listAdmins: (async (_request, response) => {
@@ -91,6 +101,12 @@ export const authController = {
 
 	logout: ((_request, response) => {
 		authModel.revokeSession(response.locals.sessionId);
+		response.clearCookie(ADMIN_SESSION_COOKIE, {
+			httpOnly: true,
+			secure: process.env.NODE_ENV === "production",
+			sameSite: "lax",
+			path: "/api",
+		});
 		response.status(204).end();
 	}) satisfies RequestHandler,
 

@@ -14,6 +14,8 @@ export interface AdminIdentity {
 	role: AdminRole;
 }
 
+export const ADMIN_SESSION_COOKIE = "splendid_admin_session";
+
 export interface AdminTokenPayload extends AdminIdentity {
 	iat: number;
 	exp: number;

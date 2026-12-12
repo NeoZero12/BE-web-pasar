@@ -603,7 +603,7 @@ export default function AdminWorkspace() {
 	const [stallId, setStallId] = useState("");
 	const [stalls, setStalls] = useState<AdminRecord[]>([]);
 	const [loadedStallsKey, setLoadedStallsKey] = useState("");
-	const [routeContextReady, setRouteContextReady] = useState(false);
+	const [routeContextPath, setRouteContextPath] = useState<string | null>(null);
 	const [isCreatingStall, setIsCreatingStall] = useState(false);
 	const [isAddingStall, setIsAddingStall] = useState(false);
 	const [newStallName, setNewStallName] = useState("");
@@ -638,6 +638,7 @@ export default function AdminWorkspace() {
 	const isStallCollection = stallCategories.has(collectionName);
 	const isStallList = route.mode === "list" && isStallCollection;
 	const stallLoadKey = `${collectionName}:${reloadKey}`;
+	const routeContextReady = routeContextPath === pathname;
 	const selectedStall = stalls.find((item) => item.id === stallId && item.category === collectionName);
 	const orderedStalls = stalls.filter((item) => item.category === collectionName).sort((first, second) => stallNumber(first) - stallNumber(second));
 	const nextStallNumber = Math.max(0, ...orderedStalls.map(stallNumber)) + 1;
@@ -645,12 +646,13 @@ export default function AdminWorkspace() {
 	const isLoading = (loadedKey !== pageLoadKey || (isStallCollection && loadedStallsKey !== stallLoadKey)) && ["list", "edit", "delete", "dashboard", "settings"].includes(route.mode);
 
 	useEffect(() => {
-		setRouteContextReady(false);
+		let active = true;
 		const syncStallFromUrl = () => setStallId(new URLSearchParams(window.location.search).get("stallId") ?? "");
 		const params = new URLSearchParams(window.location.search);
 		const message = window.sessionStorage.getItem("splendid-admin-flash");
 		if (message) window.sessionStorage.removeItem("splendid-admin-flash");
 		void Promise.resolve().then(() => {
+			if (!active) return;
 			if (message && window.localStorage.getItem("splendid-admin-notifications") !== "false") {
 				setToast(message);
 				window.setTimeout(() => setToast(""), 3500);
@@ -665,10 +667,13 @@ export default function AdminWorkspace() {
 			setRecord(null);
 			setPageError("");
 			setFormError("");
-			setRouteContextReady(true);
+			setRouteContextPath(pathname);
 		});
 		window.addEventListener("popstate", syncStallFromUrl);
-		return () => window.removeEventListener("popstate", syncStallFromUrl);
+		return () => {
+			active = false;
+			window.removeEventListener("popstate", syncStallFromUrl);
+		};
 	}, [pathname]);
 
 	useEffect(() => {
@@ -772,7 +777,7 @@ export default function AdminWorkspace() {
 			.catch((error: unknown) => { if (active) setPageError(error instanceof Error ? error.message : "Data tidak ditemukan."); })
 			.finally(() => { if (active) setLoadedKey(pageLoadKey); });
 		return () => { active = false; };
-	}, [collection, collectionName, isStallCollection, pageLoadKey, recordId, route.mode, routeContextReady, selectedStall?.id, selectedStall?.number]);
+	}, [collection, collectionName, isStallCollection, pageLoadKey, recordId, route.mode, routeContextReady, selectedStall]);
 
 	useEffect(() => {
 		if (route.mode !== "dashboard") return;

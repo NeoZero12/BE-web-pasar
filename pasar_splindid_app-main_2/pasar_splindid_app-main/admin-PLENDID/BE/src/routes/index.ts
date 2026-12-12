@@ -14,10 +14,12 @@ import { inventoryRoutes } from "../features/inventory/inventory.routes";
 import { marketLocationsRoutes } from "../features/market-locations/market-locations.routes";
 import { petsRoutes } from "../features/pets/pets.routes";
 import { suppliesRoutes } from "../features/supplies/supplies.routes";
+import { todosRoutes } from "../features/todos/todos.routes";
 import { usersRoutes } from "../features/users/users.routes";
 import { requireAdmin } from "../middleware/auth.middleware";
 import { config } from "../config";
 import { uploadFirebaseMedia } from "../firebase-sync";
+import { parseListOptions } from "../validation/list-query";
 
 export const apiRouter = Router();
 const mediaDirectory = resolve(__dirname, "../../uploads");
@@ -59,12 +61,23 @@ apiRouter.get("/public/:collection", async (request: Request, response: Response
 		response.status(404).json({ error: "Koleksi publik tidak ditemukan." });
 		return;
 	}
+	const parsed = parseListOptions(request.query);
+	if (parsed.error) {
+		response.status(400).json({ error: parsed.error });
+		return;
+	}
 	response.setHeader("Access-Control-Allow-Origin", "*");
 	response.setHeader("Cache-Control", "no-store");
+	if (parsed.options) {
+		const page = await dataStore.listPublicPage(collection, parsed.options);
+		response.json({ data: page.data, pagination: page.pagination });
+		return;
+	}
 	response.json({ data: await dataStore.listPublic(collection) });
 });
 
 apiRouter.use("/auth", authRouter);
+apiRouter.use("/todos", todosRoutes);
 
 apiRouter.post("/media", requireAdmin, async (request: Request, response: Response) => {
 	const dataUrl = request.body?.dataUrl;
@@ -117,10 +130,19 @@ apiRouter.use("/data/admin_profiles", adminProfilesRoutes);
 apiRouter.use("/data", requireAdmin);
 
 apiRouter.get("/data/:collection", async (request: Request, response: Response) => {
-	const records = await dataStore.list(
-		pathParameter(request.params.collection),
-		response.locals.admin as AdminIdentity,
-	);
+	const collection = pathParameter(request.params.collection);
+	const actor = response.locals.admin as AdminIdentity;
+	const parsed = parseListOptions(request.query);
+	if (parsed.error) {
+		response.status(400).json({ error: parsed.error });
+		return;
+	}
+	if (parsed.options) {
+		const page = await dataStore.listPage(collection, actor, parsed.options);
+		response.json({ data: page.data, pagination: page.pagination });
+		return;
+	}
+	const records = await dataStore.list(collection, actor);
 	response.json({ data: records });
 });
 

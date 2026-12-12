@@ -43,6 +43,18 @@ CREATE TABLE IF NOT EXISTS `admin_users` (
 	UNIQUE KEY uq_admin_users_email (email)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS `todos` (
+	id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+	user_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+	task VARCHAR(500) NOT NULL,
+	is_completed TINYINT(1) NOT NULL DEFAULT 0,
+	created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+	updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+	PRIMARY KEY (id),
+	KEY idx_todos_user_id_id (user_id, id),
+	CONSTRAINT fk_todos_admin_user FOREIGN KEY (user_id) REFERENCES `admin_users` (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS `flowers` (
 	id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
 	owner_admin_email VARCHAR(254) NULL,

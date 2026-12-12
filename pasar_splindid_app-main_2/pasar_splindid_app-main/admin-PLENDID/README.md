@@ -32,7 +32,9 @@ Panel administrasi Pasar Splendid Malang. Frontend Next.js berada di `FE/src`, A
 
 4. Buka `http://localhost:3000`, lalu masuk memakai email dan kata sandi admin yang diatur pada backend `.env`.
 
-Frontend memakai proxy Next.js `/api` ke backend, jadi browser tidak mengakses database secara langsung. Flutter membaca data publik dari backend yang sama; data katalog yang disimpan dari panel akan tampil di aplikasi dalam beberapa detik. Koleksi akun dan inventaris tetap privat untuk admin. URL backend frontend admin dapat diubah melalui `BACKEND_API_URL` pada `FE/.env.local`.
+Frontend memakai proxy Next.js `/api` ke backend, jadi browser tidak mengakses database secara langsung. Sesi web memakai cookie `HttpOnly`; API juga mengembalikan Bearer token agar Postman dan klien Flutter yang sudah memakai token tetap kompatibel. Flutter membaca data publik dari backend yang sama; data katalog yang disimpan dari panel akan tampil di aplikasi dalam beberapa detik. Koleksi akun dan inventaris tetap privat untuk admin. URL backend frontend admin dapat diubah melalui `BACKEND_API_URL` pada `FE/.env.local`.
+
+Untuk Flutter yang berjalan di emulator atau perangkat fisik, gunakan alamat host yang dapat dijangkau perangkat (contoh emulator Android `http://10.0.2.2:4000/api` atau IP LAN komputer), bukan `localhost` perangkat. Endpoint katalog publik tidak memerlukan Bearer token.
 
 ## Build produksi
 

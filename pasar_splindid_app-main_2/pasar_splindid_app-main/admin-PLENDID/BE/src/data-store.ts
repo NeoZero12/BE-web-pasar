@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import mysql from "mysql2/promise";
 import type { Connection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { config } from "./config";
+import type { ListOptions } from "./validation/list-query";
 
 export interface DataRecord {
 	id: string;
@@ -45,6 +46,29 @@ type CollectionSchema = {
 };
 
 type AdminDataAccess = { email: string; role: AdminRole };
+
+export interface ListPage<T> {
+	data: T[];
+	pagination: { page: number; limit: number; total: number; totalPages: number };
+}
+
+export interface TodoRecord {
+	id: number;
+	user_id: string;
+	task: string;
+	is_completed: boolean;
+	created_at: string;
+	updated_at: string;
+}
+
+type TodoStoredRow = RowDataPacket & {
+	id: number | string;
+	user_id: string;
+	task: string;
+	is_completed: number | boolean;
+	created_at: Date | string;
+	updated_at: Date | string;
+};
 
 export type FirebaseSyncOperation = "upsert" | "delete";
 
@@ -91,6 +115,10 @@ const publicAppFields: Record<string, ReadonlySet<string>> = {
 	community_posts: new Set(["title", "author", "category", "content", "status", "imageUrl", "createdAt", "updatedAt"]),
 	market_locations: new Set(["name", "sector", "category", "latitude", "longitude", "description", "status"]),
 };
+const searchableLegacyFields = [
+	"name", "title", "category", "description", "content", "author", "email",
+	"number", "zone", "sku", "species", "sector",
+] as const;
 
 export function isPublicAppCollection(collection: string): boolean {
 	return publicAppCollectionSet.has(collection);
@@ -214,6 +242,17 @@ function isoDate(value: Date | string): string {
 	return parsed.toISOString();
 }
 
+function mapTodoRow(row: TodoStoredRow): TodoRecord {
+	return {
+		id: Number(row.id),
+		user_id: String(row.user_id),
+		task: String(row.task),
+		is_completed: Boolean(row.is_completed),
+		created_at: isoDate(row.created_at),
+		updated_at: isoDate(row.updated_at),
+	};
+}
+
 function parsePayload(value: unknown): Record<string, unknown> {
 	const parsed: unknown = typeof value === "string" ? JSON.parse(value) : value;
 	if (!isPlainObject(parsed)) throw new Error("Payload database tidak valid.");
@@ -262,6 +301,69 @@ function ownerFilter(actor: AdminDataAccess): { sql: string; values: string[] } 
 	return actor.role === "super_admin"
 		? { sql: "", values: [] }
 		: { sql: " AND owner_admin_email = ?", values: [actor.email] };
+}
+
+function jsonFieldExpression(field: string): string {
+	if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(field)) {
+		throw new Error("Kolom pencarian tidak valid.");
+	}
+	return `COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.${field}')), '')`;
+}
+
+function searchableFieldExpressions(collection: string): string[] {
+	const schema = collectionSchemas[collection];
+	if (!schema) return searchableLegacyFields.map(jsonFieldExpression);
+	return Object.entries(schema.columns)
+		.filter(([, type]) => /^(VARCHAR|TEXT|LONGTEXT)/i.test(type))
+		.map(([field]) => `COALESCE(CAST(${quoteIdentifier(field)} AS CHAR), '')`);
+}
+
+function listSortExpression(collection: string, sort: string): string {
+	if (sort === "id") return "id";
+	if (sort === "createdAt" || sort === "created_at") return "created_at";
+	if (sort === "updatedAt" || sort === "updated_at") return "updated_at";
+	if (collectionSchemas[collection]?.columns[sort]) return quoteIdentifier(sort);
+	return jsonFieldExpression(sort);
+}
+
+function listWhere(
+	collection: string,
+	actor: AdminDataAccess,
+	options: ListOptions,
+	publicOnly: boolean,
+): { sql: string; values: Array<string | number> } {
+	const domain = Boolean(collectionSchemas[collection]);
+	const conditions = ["1 = 1"];
+	const values: Array<string | number> = [];
+	if (!domain) {
+		conditions.push("collection_name = ?");
+		values.push(collection);
+	}
+	const scope = ownerFilter(actor);
+	if (scope.sql) {
+		conditions.push(scope.sql.slice(5));
+		values.push(...scope.values);
+	}
+	for (const [field, value] of [["category", options.category], ["status", options.status]] as const) {
+		if (value === undefined) continue;
+		const expression = domain && collectionSchemas[collection]?.columns[field]
+			? `COALESCE(CAST(${quoteIdentifier(field)} AS CHAR), '')`
+			: jsonFieldExpression(field);
+		conditions.push(`LOWER(${expression}) = LOWER(?)`);
+		values.push(value);
+	}
+	if (options.search) {
+		const fields = searchableFieldExpressions(collection);
+		conditions.push(`(${fields.map((field) => `${field} LIKE ?`).join(" OR ")})`);
+		values.push(...fields.map(() => `%${options.search}%`));
+	}
+	if (publicOnly) {
+		conditions.push(`LOWER(TRIM(${jsonFieldExpression("status")})) IN ('', 'aktif', 'active', 'published')`);
+		for (const field of ["isActive", "active", "enabled"]) {
+			conditions.push(`LOWER(${jsonFieldExpression(field)}) NOT IN ('false', '0')`);
+		}
+	}
+	return { sql: conditions.join(" AND "), values };
 }
 
 function collectionFields(collection: string): string[] {
@@ -542,14 +644,15 @@ class MysqlDataStore {
 		return { id: row.id, name: row.name, email: row.email, passwordHash: row.password_hash, role: row.role === "super_admin" ? "super_admin" : "admin" };
 	}
 
-	async getAdminRole(email: string): Promise<AdminRole | null> {
+	async getAdminSessionIdentity(email: string): Promise<{ id: string; role: AdminRole } | null> {
 		const [rows] = await pool.execute<RowDataPacket[]>(
-			`SELECT role FROM \`admin_users\` WHERE email = ? LIMIT 1`,
+			`SELECT id, role FROM \`admin_users\` WHERE email = ? LIMIT 1`,
 			[email],
 		);
-		const role = rows[0]?.role;
-		if (typeof role !== "string") return null;
-		return role === "super_admin" ? "super_admin" : "admin";
+		const row = rows[0];
+		const role = row?.role;
+		if (!row || typeof role !== "string") return null;
+		return { id: String(row.id), role: role === "super_admin" ? "super_admin" : "admin" };
 	}
 
 	async listAdminAccounts(): Promise<PublicAdminAccount[]> {
@@ -631,6 +734,64 @@ class MysqlDataStore {
 		);
 	}
 
+	async listTodos(userId: string): Promise<TodoRecord[]> {
+		const [rows] = await pool.execute<TodoStoredRow[]>(
+			"SELECT id, user_id, task, is_completed, created_at, updated_at FROM `todos` WHERE user_id = ? ORDER BY id ASC",
+			[userId],
+		);
+		return rows.map(mapTodoRow);
+	}
+
+	async getTodoById(id: number, userId: string): Promise<TodoRecord | null> {
+		const [rows] = await pool.execute<TodoStoredRow[]>(
+			"SELECT id, user_id, task, is_completed, created_at, updated_at FROM `todos` WHERE id = ? AND user_id = ? LIMIT 1",
+			[id, userId],
+		);
+		return rows[0] ? mapTodoRow(rows[0]) : null;
+	}
+
+	async createTodo(task: string, userId: string): Promise<TodoRecord> {
+		const [result] = await pool.execute<ResultSetHeader>(
+			"INSERT INTO `todos` (user_id, task, is_completed) VALUES (?, ?, 0)",
+			[userId, task],
+		);
+		const todo = await this.getTodoById(Number(result.insertId), userId);
+		if (!todo) throw new Error("Tugas yang baru dibuat tidak dapat dibaca.");
+		return todo;
+	}
+
+	async updateTodo(
+		id: number,
+		userId: string,
+		changes: { task?: string; is_completed?: boolean },
+	): Promise<number> {
+		const assignments: string[] = [];
+		const values: Array<string | number> = [];
+		if (changes.task !== undefined) {
+			assignments.push("task = ?");
+			values.push(changes.task);
+		}
+		if (changes.is_completed !== undefined) {
+			assignments.push("is_completed = ?");
+			values.push(changes.is_completed ? 1 : 0);
+		}
+		if (assignments.length === 0) return 0;
+		assignments.push("updated_at = UTC_TIMESTAMP(3)");
+		const [result] = await pool.execute<ResultSetHeader>(
+			`UPDATE \`todos\` SET ${assignments.join(", ")} WHERE id = ? AND user_id = ?`,
+			[...values, id, userId],
+		);
+		return result.affectedRows;
+	}
+
+	async deleteTodo(id: number, userId: string): Promise<number> {
+		const [result] = await pool.execute<ResultSetHeader>(
+			"DELETE FROM `todos` WHERE id = ? AND user_id = ?",
+			[id, userId],
+		);
+		return result.affectedRows;
+	}
+
 	async list(collection: string, actor: AdminDataAccess): Promise<DataRecord[]> {
 		validateCollectionName(collection);
 		const scope = ownerFilter(actor);
@@ -650,6 +811,14 @@ class MysqlDataStore {
 		return rows.map(mapLegacyRow);
 	}
 
+	async listPage(
+		collection: string,
+		actor: AdminDataAccess,
+		options: ListOptions,
+	): Promise<ListPage<DataRecord>> {
+		return this.queryPage(collection, actor, options, false);
+	}
+
 	async listPublic(collection: string): Promise<DataRecord[]> {
 		if (!isPublicAppCollection(collection)) {
 			throw new Error("Koleksi tidak tersedia untuk aplikasi publik.");
@@ -658,6 +827,58 @@ class MysqlDataStore {
 		return allRecords
 			.filter(isPublicAppRecord)
 			.map((record) => toPublicAppRecord(collection, record));
+	}
+
+	async listPublicPage(collection: string, options: ListOptions): Promise<ListPage<DataRecord>> {
+		if (!isPublicAppCollection(collection)) {
+			throw new Error("Koleksi tidak tersedia untuk aplikasi publik.");
+		}
+		const page = await this.queryPage(collection, { email: "", role: "super_admin" }, options, true);
+		return {
+			...page,
+			data: page.data
+				.filter(isPublicAppRecord)
+				.map((record) => toPublicAppRecord(collection, record)),
+		};
+	}
+
+	private async queryPage(
+		collection: string,
+		actor: AdminDataAccess,
+		options: ListOptions,
+		publicOnly: boolean,
+	): Promise<ListPage<DataRecord>> {
+		validateCollectionName(collection);
+		const domain = Boolean(collectionSchemas[collection]);
+		const table = domain ? quoteIdentifier(collection) : "`admin_records`";
+		const where = listWhere(collection, actor, options, publicOnly);
+		const [countRows] = await pool.execute<RowDataPacket[]>(
+			`SELECT COUNT(*) AS total FROM ${table} WHERE ${where.sql}`,
+			where.values,
+		);
+		const total = Number(countRows[0]?.total ?? 0);
+		const offset = (options.page - 1) * options.limit;
+		const sort = listSortExpression(collection, options.sort);
+		const [rows] = domain
+			? await pool.execute<DomainStoredRow[]>(
+					`SELECT id, payload, created_at, updated_at FROM ${table}
+					 WHERE ${where.sql} ORDER BY ${sort} ${options.order}, id ASC LIMIT ? OFFSET ?`,
+					[...where.values, options.limit, offset],
+				)
+			: await pool.execute<StoredRow[]>(
+					`SELECT id, collection_name, owner_admin_email, payload, created_at, updated_at FROM ${table}
+					 WHERE ${where.sql} ORDER BY ${sort} ${options.order}, id ASC LIMIT ? OFFSET ?`,
+					[...where.values, options.limit, offset],
+				);
+		return {
+			data: rows.map((row) => mapRecord(row as DomainStoredRow)),
+			pagination: {
+				page: options.page,
+				limit: options.limit,
+				total,
+				totalPages: Math.ceil(total / options.limit),
+			},
+		};
 	}
 
 	async get(collection: string, id: string, actor: AdminDataAccess): Promise<DataRecord | null> {

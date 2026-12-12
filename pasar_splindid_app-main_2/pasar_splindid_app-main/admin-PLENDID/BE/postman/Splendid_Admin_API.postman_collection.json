@@ -1,0 +1,96 @@
+{
+  "info": {
+    "_postman_id": "e07a0ee7-72aa-4f86-bba2-c45d36d5d72c",
+    "name": "Splendid Admin API - UAS Smoke Test",
+    "description": "Smoke test alur API proyek Splendid Admin. Jalankan berurutan setelah BE dan MySQL hidup. Login yang benar adalah /api/auth/login; CRUD ikan memakai koleksi nyata /api/data/fish. Token otomatis disimpan sebagai collection variable untuk request berikutnya.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:4000" },
+    { "key": "token", "value": "" },
+    { "key": "sessionCookie", "value": "" },
+    { "key": "recordId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "01 - Health",
+      "request": { "method": "GET", "header": [], "url": "{{baseUrl}}/api/health" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('API sehat (200)', () => pm.response.to.have.status(200));", "pm.test('Status API ok', () => pm.expect(pm.response.json().status).to.eql('ok'));" ] } }]
+    },
+    {
+      "name": "02 - Login Admin",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\",\n  \"rememberMe\": true\n}", "options": { "raw": { "language": "json" } } },
+        "url": "{{baseUrl}}/api/auth/login"
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Login berhasil (200)', () => pm.response.to.have.status(200));", "const body = pm.response.json();", "pm.test('Token dan identitas admin tersedia', () => { pm.expect(body.token).to.be.a('string').and.not.empty; pm.expect(body.user.email).to.be.a('string'); });", "pm.collectionVariables.set('token', body.token);", "const setCookie = pm.response.headers.get('Set-Cookie') || '';", "pm.test('Cookie sesi HttpOnly disetel untuk web', () => pm.expect(setCookie.toLowerCase()).to.include('httponly'));", "const cookieValue = /(?:^|,\\s*)splendid_admin_session=([^;,]+)/i.exec(setCookie)?.[1];", "pm.test('Nilai cookie sesi tersedia', () => pm.expect(cookieValue).to.be.a('string').and.not.empty);", "pm.collectionVariables.set('sessionCookie', cookieValue || '');" ] } }]
+    },
+    {
+      "name": "03 - Cek sesi cookie HttpOnly (web)",
+      "request": { "method": "GET", "header": [{ "key": "Cookie", "value": "splendid_admin_session={{sessionCookie}}" }], "url": "{{baseUrl}}/api/auth/me" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Sesi cookie valid (200)', () => pm.response.to.have.status(200));", "pm.test('Identitas admin dikembalikan', () => pm.expect(pm.response.json().user.email).to.be.a('string'));" ] } }]
+    },
+    {
+      "name": "04 - Cek sesi Bearer (Flutter/Postman)",
+      "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }], "url": "{{baseUrl}}/api/auth/me" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Sesi admin valid (200)', () => pm.response.to.have.status(200));", "pm.test('Role admin dikembalikan', () => pm.expect(pm.response.json().user.role).to.be.oneOf(['admin', 'super_admin']));" ] } }]
+    },
+    {
+      "name": "05 - Daftar ikan + pagination",
+      "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }], "url": "{{baseUrl}}/api/data/fish?page=1&limit=10&sort=name&order=asc" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Daftar ikan berhasil (200)', () => pm.response.to.have.status(200));", "const body = pm.response.json();", "pm.test('Data dan metadata pagination tersedia', () => { pm.expect(body.data).to.be.an('array'); pm.expect(body.pagination.page).to.eql(1); pm.expect(body.pagination.limit).to.eql(10); pm.expect(body.pagination.total).to.be.a('number'); });" ] } }]
+    },
+    {
+      "name": "06 - Buat ikan uji",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }, { "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"name\": \"Uji Postman {{$guid}}\",\n  \"species\": \"Mujair\",\n  \"category\": \"Ikan hias\",\n  \"price\": 10000,\n  \"stock\": 1,\n  \"status\": \"Aktif\"\n}", "options": { "raw": { "language": "json" } } },
+        "url": "{{baseUrl}}/api/data/fish"
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Create ikan berhasil (201)', () => pm.response.to.have.status(201));", "const body = pm.response.json();", "pm.test('Record memiliki id', () => pm.expect(body.data.id).to.be.a('string').and.not.empty);", "pm.collectionVariables.set('recordId', body.data.id);" ] } }]
+    },
+    {
+      "name": "07 - Baca ikan uji",
+      "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }], "url": "{{baseUrl}}/api/data/fish/{{recordId}}" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Read detail berhasil (200)', () => pm.response.to.have.status(200));", "pm.test('ID sesuai record uji', () => pm.expect(pm.response.json().data.id).to.eql(pm.collectionVariables.get('recordId')));" ] } }]
+    },
+    {
+      "name": "08 - PATCH ikan uji",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }, { "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"name\": \"Uji Postman - diubah\",\n  \"status\": \"Aktif\"\n}", "options": { "raw": { "language": "json" } } },
+        "url": "{{baseUrl}}/api/data/fish/{{recordId}}"
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('PATCH berhasil (200)', () => pm.response.to.have.status(200));", "pm.test('Field nama berubah', () => pm.expect(pm.response.json().data.name).to.eql('Uji Postman - diubah'));" ] } }]
+    },
+    {
+      "name": "09 - PUT ganti ikan uji",
+      "request": {
+        "method": "PUT",
+        "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }, { "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"name\": \"Uji Postman - PUT\",\n  \"species\": \"Mujair\",\n  \"category\": \"Ikan hias\",\n  \"price\": 12000,\n  \"stock\": 2,\n  \"status\": \"Aktif\"\n}", "options": { "raw": { "language": "json" } } },
+        "url": "{{baseUrl}}/api/data/fish/{{recordId}}"
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('PUT berhasil (200)', () => pm.response.to.have.status(200));", "pm.test('Record terganti', () => pm.expect(pm.response.json().data.name).to.eql('Uji Postman - PUT'));" ] } }]
+    },
+    {
+      "name": "10 - Katalog ikan publik Flutter",
+      "request": { "method": "GET", "header": [], "url": "{{baseUrl}}/api/public/fish?page=1&limit=10" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Katalog publik bisa dibaca tanpa token (200)', () => pm.response.to.have.status(200));", "pm.test('Data katalog berbentuk array', () => pm.expect(pm.response.json().data).to.be.an('array'));" ] } }]
+    },
+    {
+      "name": "11 - Hapus ikan uji",
+      "request": { "method": "DELETE", "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }], "url": "{{baseUrl}}/api/data/fish/{{recordId}}" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Delete berhasil (200)', () => pm.response.to.have.status(200));", "pm.test('Data yang dihapus dikonfirmasi', () => pm.expect(pm.response.json().data.id).to.eql(pm.collectionVariables.get('recordId')));", "pm.collectionVariables.unset('recordId');" ] } }]
+    },
+    {
+      "name": "12 - Logout",
+      "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }], "url": "{{baseUrl}}/api/auth/logout" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Logout berhasil (204)', () => pm.response.to.have.status(204));", "pm.collectionVariables.unset('token');", "pm.collectionVariables.unset('sessionCookie');" ] } }]
+    }
+  ]
+}

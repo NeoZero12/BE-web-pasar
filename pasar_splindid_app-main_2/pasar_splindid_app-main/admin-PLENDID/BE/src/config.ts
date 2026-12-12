@@ -47,6 +47,15 @@ function positiveInteger(value: string | undefined, fallback: number, name: stri
 	return parsed;
 }
 
+function nonNegativeInteger(value: string | undefined, fallback: number, name: string): number {
+	if (!value) return fallback;
+	const parsed = Number(value);
+	if (!Number.isSafeInteger(parsed) || parsed < 0) {
+		throw new Error(`${name} must be a non-negative integer`);
+	}
+	return parsed;
+}
+
 loadLocalEnv();
 
 const authTokenSecret = requiredEnv("AUTH_TOKEN_SECRET");
@@ -72,6 +81,7 @@ const corsOrigins = (process.env.CORS_ORIGIN ?? "http://localhost:3000,http://12
 
 export const config = {
 	port,
+	trustProxyHops: nonNegativeInteger(process.env.TRUST_PROXY_HOPS, 0, "TRUST_PROXY_HOPS"),
 	adminEmail: requiredEnv("ADMIN_EMAIL").toLowerCase(),
 	adminPassword,
 	authTokenSecret,
